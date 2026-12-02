@@ -1,0 +1,66 @@
+name: testRigor E2E
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  testrigor:
+    runs-on: windows-2022
+
+    steps:
+      - name: Start testRigor run
+        shell: pwsh
+        run: |
+          Write-Host "Starting testRigor tests..."
+          $headers = @{
+            "Content-type" = "application/json"
+            "auth-token"   = "${{ secrets.API_KEY }}"
+          }
+          $body = '{"forceCancelPreviousTesting": true}'
+          Invoke-RestMethod -Uri "https://api.testrigor.com/api/v1/apps/${{ secrets.APP }}/retest" -Method Post -Headers $headers -Body $body
+
+      - name: Wait for testRigor results
+        shell: pwsh
+        run: |
+          Write-Host "Waiting for testRigor to finish..."
+          while ($true) {
+            $headers = @{
+              "Content-type" = "application/json"
+              "Accept"       = "application/json"
+              "auth-token"   = "${{ secrets.API_KEY }}"
+            }
+            $response = Invoke-WebRequest -Uri "https://api.testrigor.com/api/v1/apps/${{ secrets.APP }}/status" -Headers $headers -SkipHttpErrorCheck
+            $code = $response.StatusCode
+            $body = $response.Content
+            Write-Host "HTTP status: $code"
+            Write-Host "Response body: $body"
+
+            switch ($code) {
+              200 {
+                Write-Host "Tests finished successfully"
+                exit 0
+              }
+              { $_ -in 227, 228 } {
+                Write-Host "Tests are still running..."
+              }
+              229 {
+                Write-Host "Tests were canceled"
+                exit 1
+              }
+              230 {
+                Write-Host "Tests finished but failed"
+                exit 1
+              }
+              { $_ -ge 400 -and $_ -lt 600 } {
+                Write-Host "API error"
+                exit 1
+              }
+              default {
+                Write-Host "Unknown status"
+                exit 1
+              }
+            }
+            Start-Sleep -Seconds 10
+          }
